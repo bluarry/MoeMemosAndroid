@@ -51,6 +51,11 @@ jobs:
               --tag "$NAS_ALTSERVER_IMAGE_BASE-$target:latest" nas-altserver
           done
 
+      - name: Test loopback relay with a delayed WebSocket and HTTP 502
+        run: |
+          docker run --rm --network none -i -w /usr/local/lib/altserver \
+            "$NAS_ALTSERVER_IMAGE_BASE-altserver:latest" python3 - < nas-altserver/test_relay.py
+
       - name: Check netmuxd startup without AVX
         if: matrix.arch == 'amd64'
         run: |

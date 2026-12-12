@@ -51,7 +51,8 @@ RUN set -eu; \
 FROM debian-base AS altserver
 RUN apt-get update && apt-get install -y --no-install-recommends \
       avahi-daemon avahi-utils ca-certificates dbus libavahi-compat-libdnssd1 \
-      libimobiledevice-utils python3 \
+      libimobiledevice-utils python3 python3-aiohttp \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=downloads /downloads/AltServer /usr/local/bin/AltServer
+COPY anisette_relay.py /usr/local/lib/altserver/anisette_relay.py
 WORKDIR /var/lib/altserver
