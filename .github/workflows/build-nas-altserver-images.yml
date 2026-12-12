@@ -51,6 +51,24 @@ jobs:
               --tag "$NAS_ALTSERVER_IMAGE_BASE-$target:latest" nas-altserver
           done
 
+      - name: Check netmuxd startup without AVX
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+          docker run -d --name netmuxd-no-avx \
+            -v /usr/bin/qemu-x86_64-static:/usr/bin/qemu-x86_64-static:ro \
+            --entrypoint /usr/bin/qemu-x86_64-static "$NAS_ALTSERVER_IMAGE_BASE-netmuxd:latest" \
+            -cpu Nehalem /usr/local/bin/netmuxd --disable-usb --socket-path /tmp/usbmuxd --plist-storage /tmp
+          trap 'docker logs netmuxd-no-avx; docker rm -f netmuxd-no-avx' EXIT
+          for attempt in {1..15}; do
+            if docker exec netmuxd-no-avx test -S /tmp/usbmuxd; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
       - name: Start the Wi-Fi configuration
         working-directory: nas-altserver
         run: |

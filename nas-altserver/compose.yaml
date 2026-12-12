@@ -12,8 +12,8 @@ services:
       - /var/lib/lockdown
       - --disable-usb
     volumes:
-      - pairing:/var/lib/lockdown
-      - mux:/mux
+      - ./data/pairing:/var/lib/lockdown
+      - ./data/mux:/mux
     healthcheck:
       test: [CMD-SHELL, 'test -S /mux/usbmuxd']
       interval: 5s
@@ -35,8 +35,8 @@ services:
     tmpfs:
       - /run
     volumes:
-      - signing:/var/lib/altserver
-      - mux:/mux
+      - ./data/signing:/var/lib/altserver
+      - ./data/mux:/mux
     command:
       - /bin/sh
       - -ec
@@ -45,8 +45,3 @@ services:
         dbus-daemon --system --fork --nopidfile
         avahi-daemon --daemonize --no-drop-root --no-chroot
         exec AltServer
-
-volumes:
-  pairing:
-  signing:
-  mux:
