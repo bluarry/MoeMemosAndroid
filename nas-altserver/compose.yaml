@@ -1,0 +1,52 @@
+services:
+  netmuxd:
+    image: ${NAS_ALTSERVER_IMAGE_BASE:-ghcr.io/bluarry/moememosandroid}-netmuxd:${NAS_ALTSERVER_TAG:-latest}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      RUST_LOG: info
+    command:
+      - --socket-path
+      - /mux/usbmuxd
+      - --plist-storage
+      - /var/lib/lockdown
+      - --disable-usb
+    volumes:
+      - pairing:/var/lib/lockdown
+      - mux:/mux
+    healthcheck:
+      test: [CMD-SHELL, 'test -S /mux/usbmuxd']
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  altserver:
+    image: ${NAS_ALTSERVER_IMAGE_BASE:-ghcr.io/bluarry/moememosandroid}-altserver:${NAS_ALTSERVER_TAG:-latest}
+    network_mode: host
+    hostname: altserver-nas
+    init: true
+    restart: unless-stopped
+    depends_on:
+      netmuxd:
+        condition: service_healthy
+    environment:
+      USBMUXD_SOCKET_ADDRESS: UNIX:/mux/usbmuxd
+      XDG_CONFIG_HOME: /var/lib/altserver/config
+    tmpfs:
+      - /run
+    volumes:
+      - signing:/var/lib/altserver
+      - mux:/mux
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /run/dbus /run/avahi-daemon
+        dbus-daemon --system --fork --nopidfile
+        avahi-daemon --daemonize --no-drop-root --no-chroot
+        exec AltServer
+
+volumes:
+  pairing:
+  signing:
+  mux:
