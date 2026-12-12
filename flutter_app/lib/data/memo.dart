@@ -1,3 +1,5 @@
+import 'package:mime/mime.dart';
+
 typedef Json = Map<String, dynamic>;
 
 enum MemoField { content, visibility, attachments, pinned, state }
@@ -24,7 +26,14 @@ class Attachment {
   final String id, name, type;
   final String? path, url;
   final Json? remote;
-  bool get isImage => type.startsWith('image/');
+  String get mimeType {
+    final value = type.split(';').first.trim().toLowerCase();
+    return value.isEmpty || value == 'application/octet-stream'
+        ? lookupMimeType(name) ?? 'application/octet-stream'
+        : value;
+  }
+
+  bool get isImage => mimeType.startsWith('image/');
 
   Json toJson() => {
     'id': id,

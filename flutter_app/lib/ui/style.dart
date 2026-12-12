@@ -11,6 +11,7 @@ extension NotebookTabDisplay on NotebookTab {
     NotebookTab.tags => tr(context, '标签', 'Tags'),
     NotebookTab.archive => tr(context, '归档', 'Archive'),
     NotebookTab.explore => tr(context, '发现', 'Explore'),
+    NotebookTab.attachments => tr(context, '附件', 'Files'),
   };
 
   IconData get icon => switch (this) {
@@ -18,6 +19,7 @@ extension NotebookTabDisplay on NotebookTab {
     NotebookTab.tags => Icons.tag_outlined,
     NotebookTab.archive => Icons.archive_outlined,
     NotebookTab.explore => Icons.explore_outlined,
+    NotebookTab.attachments => Icons.folder_outlined,
   };
 
   IconData get selectedIcon => switch (this) {
@@ -25,6 +27,7 @@ extension NotebookTabDisplay on NotebookTab {
     NotebookTab.tags => Icons.tag_rounded,
     NotebookTab.archive => Icons.archive_rounded,
     NotebookTab.explore => Icons.explore_rounded,
+    NotebookTab.attachments => Icons.folder_rounded,
   };
 }
 

@@ -101,55 +101,9 @@ class _NotebookSettingsState extends State<NotebookSettings> {
   }
 
   Future<void> _editNavigation() async {
-    final selected = book.navigationTabs.toSet();
-    final tabs = await showDialog<Set<NotebookTab>>(
+    final tabs = await showDialog<List<NotebookTab>>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(tr(context, '底部菜单', 'Bottom menu')),
-          scrollable: true,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                tr(
-                  context,
-                  '选择要显示的页面，至少保留一项。',
-                  'Choose which pages to show. Keep at least one.',
-                ),
-              ),
-              const SizedBox(height: 8),
-              for (final tab in NotebookTab.values)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tab.label(context)),
-                  secondary: Icon(tab.icon),
-                  value: selected.contains(tab),
-                  onChanged: selected.length == 1 && selected.contains(tab)
-                      ? null
-                      : (checked) => setDialogState(() {
-                          if (checked == true) {
-                            selected.add(tab);
-                          } else {
-                            selected.remove(tab);
-                          }
-                        }),
-                ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(tr(context, '取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, selected),
-              child: Text(tr(context, '保存', 'Save')),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => _NavigationDialog(book.navigationTabs),
     );
     if (tabs != null && mounted) await _run(() => book.setNavigationTabs(tabs));
   }
@@ -460,6 +414,116 @@ class _NotebookSettingsState extends State<NotebookSettings> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _NavigationDialog extends StatefulWidget {
+  const _NavigationDialog(this.initialTabs);
+  final List<NotebookTab> initialTabs;
+
+  @override
+  State<_NavigationDialog> createState() => _NavigationDialogState();
+}
+
+class _NavigationDialogState extends State<_NavigationDialog> {
+  late final _tabs = widget.initialTabs.toList();
+
+  Widget _option(NotebookTab tab) {
+    final visible = _tabs.contains(tab);
+    return CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      title: Row(
+        children: [
+          Icon(tab.icon, size: 20),
+          const SizedBox(width: 10),
+          Flexible(child: Text(tab.label(context))),
+        ],
+      ),
+      value: visible,
+      onChanged: visible && _tabs.length == 1
+          ? null
+          : (checked) => setState(() {
+              if (checked == true) {
+                _tabs.add(tab);
+              } else {
+                _tabs.remove(tab);
+              }
+            }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hidden = NotebookTab.values.where((tab) => !_tabs.contains(tab));
+    return AlertDialog(
+      title: Text(tr(context, '底部菜单', 'Bottom menu')),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      content: SizedBox(
+        width: 360,
+        child: ReorderableListView(
+          shrinkWrap: true,
+          buildDefaultDragHandles: false,
+          header: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              tr(
+                context,
+                '勾选要显示的页面，拖动右侧手柄调整顺序。至少保留一项。',
+                'Check pages to show them. Drag the handles to reorder. Keep at least one.',
+              ),
+            ),
+          ),
+          onReorderItem: (from, to) => setState(() {
+            final tab = _tabs.removeAt(from);
+            _tabs.insert(to, tab);
+          }),
+          footer: hidden.isEmpty
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Divider(),
+                    Text(
+                      tr(context, '已隐藏', 'Hidden'),
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    for (final tab in hidden) _option(tab),
+                  ],
+                ),
+          children: [
+            for (final (i, tab) in _tabs.indexed)
+              Row(
+                key: ValueKey(tab),
+                children: [
+                  Expanded(child: _option(tab)),
+                  if (_tabs.length > 1)
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: const MouseRegion(
+                        cursor: SystemMouseCursors.grab,
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Icon(Icons.drag_handle_rounded),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr(context, '取消', 'Cancel')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _tabs),
+          child: Text(tr(context, '保存', 'Save')),
+        ),
+      ],
     );
   }
 }

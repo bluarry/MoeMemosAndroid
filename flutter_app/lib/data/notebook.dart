@@ -18,7 +18,21 @@ class PickedAttachment {
   final String name, path;
 }
 
-enum NotebookTab { timeline, tags, archive, explore }
+enum NotebookTab {
+  timeline,
+  tags,
+  archive,
+  explore,
+  attachments;
+
+  static List<NotebookTab> fromStorage(String? saved) {
+    final byName = values.asNameMap();
+    final tabs = <NotebookTab>{
+      for (final name in saved?.split(',') ?? const <String>[]) ?byName[name],
+    };
+    return tabs.isEmpty ? values : List.unmodifiable(tabs);
+  }
+}
 
 class NotebookPreferences {
   const NotebookPreferences({
@@ -99,9 +113,9 @@ class Notebook extends ChangeNotifier {
       whereArgs: ['scope', _navigationTabsKey],
     );
     final saved = {for (final row in settings) row['key']: row['value']};
-    final names = (saved[_navigationTabsKey] as String?)?.split(',') ?? [];
-    final tabs = NotebookTab.values.where((tab) => names.contains(tab.name));
-    if (tabs.isNotEmpty) notebook._navigationTabs = List.unmodifiable(tabs);
+    notebook._navigationTabs = NotebookTab.fromStorage(
+      saved[_navigationTabsKey] as String?,
+    );
     await notebook._loadAccounts();
     final wanted = saved['scope'];
     await notebook._activate(
@@ -231,7 +245,7 @@ class Notebook extends ChangeNotifier {
 
   Future<void> setNavigationTabs(Iterable<NotebookTab> tabs) =>
       _serial(() async {
-        final selection = NotebookTab.values.where(tabs.contains).toList();
+        final selection = <NotebookTab>{...tabs};
         if (selection.isEmpty) {
           throw ArgumentError('At least one tab must remain visible');
         }
@@ -651,9 +665,16 @@ class Notebook extends ChangeNotifier {
   }
 
   Future<Uint8List> download(Attachment attachment) async {
-    if (attachment.path != null) return file(attachment.path!).readAsBytes();
     final api = _api;
-    if (api == null || attachment.url == null) throw const FormatException();
+    if (attachment.path case final path?) {
+      final local = file(path);
+      if (attachment.url == null || await local.exists()) {
+        return local.readAsBytes();
+      }
+    }
+    if (api == null || api != _api || attachment.url == null) {
+      throw const FormatException();
+    }
     return api.download(attachment.url!);
   }
 

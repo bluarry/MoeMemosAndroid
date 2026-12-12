@@ -1,12 +1,10 @@
-import 'dart:typed_data';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/memo.dart';
 import '../data/notebook.dart';
+import 'attachments.dart';
 import 'editor.dart';
 import 'markdown_view.dart';
 import 'style.dart';
@@ -65,7 +63,7 @@ class MemoCard extends StatelessWidget {
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) =>
-                _MemoDetails(book: book, memo: memo, readOnly: readOnly),
+                MemoDetails(book: book, memo: memo, readOnly: readOnly),
           ),
         ),
         child: Padding(
@@ -141,7 +139,7 @@ class MemoCard extends StatelessWidget {
               if (memo.attachments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: _AttachmentStrip(
+                  child: AttachmentStrip(
                     book,
                     memo.attachments,
                     thumbnail: true,
@@ -315,11 +313,12 @@ class _MemoMenu extends StatelessWidget {
   );
 }
 
-class _MemoDetails extends StatelessWidget {
-  const _MemoDetails({
+class MemoDetails extends StatelessWidget {
+  const MemoDetails({
+    super.key,
     required this.book,
     required this.memo,
-    required this.readOnly,
+    this.readOnly = false,
   });
   final Notebook book;
   final Memo memo;
@@ -401,7 +400,7 @@ class _MemoDetails extends StatelessWidget {
                                         ),
                                 ),
                               if (current.attachments.isNotEmpty)
-                                _AttachmentStrip(book, current.attachments),
+                                AttachmentStrip(book, current.attachments),
                               if (current.location case {
                                 'placeholder': String name,
                               } when name.isNotEmpty)
@@ -420,134 +419,6 @@ class _MemoDetails extends StatelessWidget {
                   ),
                 ),
               ),
-      );
-    },
-  );
-}
-
-class _AttachmentStrip extends StatelessWidget {
-  const _AttachmentStrip(this.book, this.files, {this.thumbnail = false});
-  final Notebook book;
-  final List<Attachment> files;
-  final bool thumbnail;
-
-  Future<void> _save(BuildContext context, Attachment file) async {
-    try {
-      final bytes = await book.download(file);
-      await FilePicker.platform.saveFile(fileName: file.name, bytes: bytes);
-    } catch (_) {
-      if (context.mounted) {
-        notice(context, tr(context, '无法保存附件', 'Could not save attachment'));
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final file in thumbnail ? files.take(3) : files)
-        if (file.isImage && (file.path != null || file.url != null))
-          GestureDetector(
-            onTap: () => Navigator.push<void>(
-              context,
-              MaterialPageRoute(
-                builder: (context) => Scaffold(
-                  appBar: AppBar(
-                    title: Text(file.name),
-                    actions: [
-                      IconButton(
-                        tooltip: tr(context, '保存附件', 'Save attachment'),
-                        onPressed: () => _save(context, file),
-                        icon: const Icon(Icons.download_rounded),
-                      ),
-                    ],
-                  ),
-                  body: Center(
-                    child: InteractiveViewer(
-                      child: _image(file, fit: BoxFit.contain),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: thumbnail ? 72 : 124,
-                height: thumbnail ? 60 : 100,
-                child: _image(file),
-              ),
-            ),
-          )
-        else
-          ActionChip(
-            avatar: const Icon(Icons.attach_file_rounded, size: 16),
-            label: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 158),
-              child: Text(file.name, overflow: TextOverflow.ellipsis),
-            ),
-            onPressed: () => _save(context, file),
-          ),
-    ],
-  );
-
-  Widget _image(Attachment file, {BoxFit fit = BoxFit.cover}) {
-    if (file.path case final path? when book.file(path).existsSync()) {
-      return Image.file(
-        book.file(path),
-        fit: fit,
-        semanticLabel: file.name,
-        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
-      );
-    }
-    return _RemoteImage(book: book, file: file, fit: fit);
-  }
-}
-
-class _RemoteImage extends StatefulWidget {
-  const _RemoteImage({
-    required this.book,
-    required this.file,
-    required this.fit,
-  });
-  final Notebook book;
-  final Attachment file;
-  final BoxFit fit;
-  @override
-  State<_RemoteImage> createState() => _RemoteImageState();
-}
-
-class _RemoteImageState extends State<_RemoteImage> {
-  late Future<Uint8List> _data = widget.book.download(widget.file);
-  @override
-  void didUpdateWidget(covariant _RemoteImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.file.url != widget.file.url) {
-      _data = widget.book.download(widget.file);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
-    future: _data,
-    builder: (context, snapshot) {
-      if (snapshot.hasError) return const Icon(Icons.broken_image_outlined);
-      final data = snapshot.data;
-      if (data == null) {
-        return const Center(
-          child: SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        );
-      }
-      return Image.memory(
-        data,
-        fit: widget.fit,
-        semanticLabel: widget.file.name,
-        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
       );
     },
   );

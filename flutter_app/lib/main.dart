@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'data/memo.dart';
 import 'data/memos_api.dart';
 import 'data/notebook.dart';
+import 'ui/attachment_library.dart';
 import 'ui/editor.dart';
 import 'ui/explore.dart';
 import 'ui/memo_card.dart';
@@ -204,7 +205,9 @@ class _NotebookHomeState extends State<NotebookHome>
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search_rounded),
-                    hintText: tr(context, '搜索笔记…', 'Search memos…'),
+                    hintText: _tab == NotebookTab.attachments
+                        ? tr(context, '搜索附件名称或笔记…', 'Search files or memos…')
+                        : tr(context, '搜索笔记…', 'Search memos…'),
                     isDense: true,
                   ),
                 )
@@ -328,19 +331,23 @@ class _NotebookHomeState extends State<NotebookHome>
                       ),
                     ),
                   Expanded(
-                    child: _tab == NotebookTab.explore
-                        ? ExploreFeed(
-                            key: ObjectKey(book.account),
-                            book: book,
-                            openSettings: () =>
-                                Navigator.of(context).push<void>(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        NotebookSettings(book: book),
-                                  ),
-                                ),
-                          )
-                        : _personalFeed(heading, notebookName, active, search),
+                    child: switch (_tab) {
+                      NotebookTab.attachments => AttachmentLibrary(
+                        key: ValueKey(book.scope),
+                        book: book,
+                        search: search,
+                      ),
+                      NotebookTab.explore => ExploreFeed(
+                        key: ObjectKey(book.account),
+                        book: book,
+                        openSettings: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => NotebookSettings(book: book),
+                          ),
+                        ),
+                      ),
+                      _ => _personalFeed(heading, notebookName, active, search),
+                    },
                   ),
                 ],
               ),

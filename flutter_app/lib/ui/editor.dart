@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/memo.dart';
 import '../data/notebook.dart';
+import 'attachments.dart';
 import 'markdown_view.dart';
 import 'style.dart';
 
@@ -416,6 +417,8 @@ class _MemoEditorState extends State<MemoEditor> with WidgetsBindingObserver {
                           for (final file in _retained)
                             InputChip(
                               label: Text(file.name),
+                              onPressed: () =>
+                                  viewAttachment(context, widget.book, file),
                               onDeleted: _attachmentsLocked
                                   ? null
                                   : () {
@@ -426,6 +429,8 @@ class _MemoEditorState extends State<MemoEditor> with WidgetsBindingObserver {
                           for (final file in _added)
                             InputChip(
                               label: Text(file.name),
+                              onPressed: () =>
+                                  viewPickedAttachment(context, file),
                               onDeleted: _attachmentsLocked
                                   ? null
                                   : () {

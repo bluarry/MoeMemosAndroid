@@ -1,6 +1,7 @@
 // Material widgets are shared with flutter_markdown_plus.
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,7 +24,7 @@ class _LocalNotebook extends ChangeNotifier implements Notebook {
   List<NotebookTab> navigationTabs = NotebookTab.values;
   @override
   Future<void> setNavigationTabs(Iterable<NotebookTab> tabs) async {
-    navigationTabs = NotebookTab.values.where(tabs.contains).toList();
+    navigationTabs = List.unmodifiable(tabs);
     notifyListeners();
   }
 
@@ -91,6 +92,23 @@ class _LocalNotebook extends ChangeNotifier implements Notebook {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FileNotebook extends _LocalNotebook {
+  bool fail = false;
+  int imageLoads = 0;
+
+  @override
+  Future<Uint8List> download(Attachment attachment) async {
+    if (fail) throw const FileSystemException();
+    if (attachment.isImage) {
+      imageLoads++;
+      return base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+    }
+    return utf8.encode('Contents of ${attachment.name}');
+  }
 }
 
 class _ConnectionNotebook extends _LocalNotebook {
@@ -292,6 +310,107 @@ void main() {
     expect(book.attempts, 1);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  test('saved bottom menu preserves order and tolerates stale data', () {
+    expect(NotebookTab.fromStorage('archive,timeline,archive,unknown,tags'), [
+      NotebookTab.archive,
+      NotebookTab.timeline,
+      NotebookTab.tags,
+    ]);
+    expect(NotebookTab.fromStorage('tags,explore'), [
+      NotebookTab.tags,
+      NotebookTab.explore,
+    ]);
+    expect(NotebookTab.fromStorage(null), NotebookTab.values);
+    expect(NotebookTab.fromStorage('unknown,'), NotebookTab.values);
+  });
+
+  testWidgets('bottom menu reorders, restores hidden pages and cancels edits', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final book = _LocalNotebook()
+      ..navigationTabs = NotebookTab.fromStorage(
+        'timeline,tags,archive,explore',
+      );
+    await tester.pumpWidget(MaterialApp(home: NotebookHome(book: book)));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    Future<void> openMenu() async {
+      await tester.scrollUntilVisible(find.text('Bottom menu'), 150);
+      await tester.tap(find.text('Bottom menu'));
+      await tester.pumpAndSettle();
+    }
+
+    Finder option(String label) => find.widgetWithText(CheckboxListTile, label);
+    Future<void> move(NotebookTab tab, String past) async {
+      final handle = find.descendant(
+        of: find.byKey(ValueKey(tab)),
+        matching: find.byIcon(Icons.drag_handle_rounded),
+      );
+      final delta =
+          tester.getCenter(option(past)).dy - tester.getCenter(handle).dy;
+      await tester.timedDrag(
+        handle,
+        Offset(0, delta + delta.sign * 24),
+        const Duration(milliseconds: 500),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openMenu();
+    expect(tester.widget<CheckboxListTile>(option('Files')).value, isFalse);
+    await tester.tap(find.byIcon(Icons.drag_handle_rounded).first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(option('Timeline')).value, isTrue);
+    await move(NotebookTab.archive, 'Timeline');
+    await tester.tap(option('Tags'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hidden'), findsOneWidget);
+    await tester.tap(option('Tags'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(book.navigationTabs, [
+      NotebookTab.archive,
+      NotebookTab.timeline,
+      NotebookTab.explore,
+      NotebookTab.tags,
+    ]);
+    expect(find.text('Archive · Timeline · Explore · Tags'), findsOneWidget);
+    await openMenu();
+    await move(NotebookTab.archive, 'Explore');
+    expect(
+      tester.getCenter(option('Archive')).dy,
+      greaterThan(tester.getCenter(option('Explore')).dy),
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(bar.destinations.cast<NavigationDestination>().map((d) => d.label), [
+      'Archive',
+      'Timeline',
+      'Explore',
+      'Tags',
+    ]);
+    expect(bar.selectedIndex, 1);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NotebookHome(key: UniqueKey(), book: book),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final reopened = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(reopened.selectedIndex, 0);
+    expect(
+      (reopened.destinations.first as NavigationDestination).label,
+      'Archive',
+    );
+  });
+
   testWidgets(
     'bottom menu can hide the current page and leave one page visible',
     (tester) async {
@@ -318,6 +437,8 @@ void main() {
       Finder option(String label) =>
           find.widgetWithText(CheckboxListTile, label);
       await openMenu();
+      await tester.tap(option('Files'));
+      await tester.pumpAndSettle();
       await tester.tap(option('Archive'));
       await tester.pumpAndSettle();
       await tester.tap(option('Timeline'));
@@ -346,6 +467,173 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
     },
   );
+
+  testWidgets('existing bottom menus can opt into the attachment library', (
+    tester,
+  ) async {
+    final book = _LocalNotebook()
+      ..navigationTabs = NotebookTab.fromStorage('tags,timeline');
+    await tester.pumpWidget(MaterialApp(home: NotebookHome(book: book)));
+    expect(find.text('Files'), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Bottom menu'), 150);
+    await tester.tap(find.text('Bottom menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Files'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(book.navigationTabs, [
+      NotebookTab.tags,
+      NotebookTab.timeline,
+      NotebookTab.attachments,
+    ]);
+    await tester.tap(find.text('Files'));
+    await tester.pumpAndSettle();
+    expect(find.text('No attachments'), findsOneWidget);
+  });
+
+  testWidgets(
+    'attachment library filters, searches, previews and opens the source memo',
+    (tester) async {
+      final now = DateTime.utc(2026);
+      final book = _FileNotebook()
+        ..memos = [
+          Memo(
+            id: 'photos',
+            content: 'Holiday',
+            created: now,
+            updated: now,
+            attachments: const [
+              Attachment(
+                id: 'photo',
+                name: 'lake.png',
+                type: 'application/octet-stream',
+                url: 'https://example.org/lake',
+              ),
+            ],
+          ),
+          Memo(
+            id: 'notes',
+            content: 'Trip report',
+            created: now,
+            updated: now,
+            archived: true,
+            attachments: const [
+              Attachment(
+                id: 'one',
+                name: 'packing.txt',
+                type: 'text/plain; charset=UTF-8',
+                path: 'abc',
+              ),
+              Attachment(
+                id: 'two',
+                name: 'ticket.pdf',
+                type: 'application/pdf',
+                url: 'https://example.org/ticket',
+              ),
+            ],
+          ),
+          Memo(
+            id: 'removed',
+            content: 'Removed',
+            created: now,
+            updated: now,
+            deleted: true,
+            attachments: const [
+              Attachment(
+                id: 'deleted',
+                name: 'deleted.txt',
+                type: 'text/plain',
+              ),
+            ],
+          ),
+        ];
+      await tester.pumpWidget(MaterialApp(home: NotebookHome(book: book)));
+      await tester.tap(find.text('Files'));
+      await tester.pumpAndSettle();
+      expect(find.text('deleted.txt'), findsNothing);
+      expect(find.text('packing.txt'), findsOneWidget);
+      await tester.tap(find.text('Images'));
+      await tester.pumpAndSettle();
+      expect(find.text('packing.txt'), findsNothing);
+      final loads = book.imageLoads;
+      await tester.tap(find.byType(Image).first);
+      await tester.pumpAndSettle();
+      expect(book.imageLoads, loads);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('lake.png'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsNothing);
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'PACKING');
+      await tester.pumpAndSettle();
+      expect(find.text('ticket.pdf'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'report');
+      await tester.pumpAndSettle();
+      expect(find.text('ticket.pdf'), findsOneWidget);
+      await tester.tap(find.text('packing.txt'));
+      await tester.pumpAndSettle();
+      expect(find.text('Contents of packing.txt'), findsOneWidget);
+      expect(find.byTooltip('Share attachment'), findsOneWidget);
+      expect(find.byTooltip('Save attachment'), findsOneWidget);
+      await tester.tap(find.byTooltip('View memo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Trip report', findRichText: true), findsOneWidget);
+      await tester.tap(find.text('ticket.pdf'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open with system'), findsOneWidget);
+    },
+  );
+
+  testWidgets('memo attachments support retry, overflow and editor preview', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    final book = _FileNotebook()
+      ..fail = true
+      ..memos = [
+        Memo(
+          id: 'four',
+          content: 'Documents',
+          created: now,
+          updated: now,
+          attachments: [
+            for (var i = 1; i <= 4; i++)
+              Attachment(id: '$i', name: '$i.txt', type: 'text/plain'),
+          ],
+        ),
+      ];
+    await tester.pumpWidget(MaterialApp(home: NotebookHome(book: book)));
+    await tester.tap(find.text('+1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('4.txt'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Save attachment'), findsNothing);
+    book.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Contents of 4.txt'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Memo actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Contents of 1.txt'), findsOneWidget);
+    expect(book.memos.single.attachments, hasLength(4));
+  });
 
   testWidgets('memo tags remain usable when the Tags page is hidden', (
     tester,
