@@ -51,4 +51,6 @@ flutter build ipa --release
 
 [Build and release Flutter Moe Memos](../.github/workflows/build-flutter.yml) 对 Flutter 修改运行分析、测试和双平台打包。推送与 `pubspec.yaml` 版本一致的标签，例如 `v1.0.0`，会自动在 GitHub Releases 发布签名 APK、未签名 IPA 和 `SHA256SUMS.txt`。如 `v1.0.0-beta.1` 的标签会发布为预发布版。已有同名 Releases 时，发版任务会失败并保留现有下载文件。原生 Kotlin 版继续使用无 `v` 前缀的标签。
 
+发版前可在仓库根目录的 `release-notes/` 下提交与标签同名的 Markdown 文件，例如 [`v1.0.3.md`](../release-notes/v1.0.3.md)。工作流会将文件用作 Release 正文。未提供文件时，由 GitHub 自动生成版本说明。
+
 需要跨版本覆盖更新时，应配置固定的 Android 发布密钥，并设置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_SIGNING_STORE_PASSWORD`、`ANDROID_SIGNING_KEY_ALIAS` 和 `ANDROID_SIGNING_KEY_PASSWORD`。四项均未配置时，APK 使用运行器的测试签名，各次构建之间可能需要卸载后重新安装。IPA 无需 Apple 签名 Secrets，安装前须自行签名。

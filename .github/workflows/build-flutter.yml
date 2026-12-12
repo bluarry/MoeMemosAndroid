@@ -211,5 +211,11 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
+          notes="$GITHUB_WORKSPACE/release-notes/$RELEASE_TAG.md"
+          if [[ -s "$notes" ]]; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--generate-notes)
+          fi
           gh release create "$RELEASE_TAG" "MoeMemos-${VERSION}.apk" "MoeMemos-${VERSION}-unsigned.ipa" SHA256SUMS.txt \
-            --verify-tag "${flags[@]}" --title "Moe Memos Flutter $RELEASE_TAG" --generate-notes
+            --verify-tag "${flags[@]}" --title "Moe Memos Flutter $RELEASE_TAG"
