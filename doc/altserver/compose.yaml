@@ -1,0 +1,89 @@
+services:
+  netmuxd:
+    image: ${NAS_ALTSERVER_IMAGE_BASE:-ghcr.io/bluarry/moememosandroid}-netmuxd:${NAS_ALTSERVER_TAG:-latest}
+    network_mode: host
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      RUST_LOG: info
+      NETMUXD_LAN: "${NAS_ALTSERVER_LAN:?Set NAS_ALTSERVER_LAN in .env}"
+    command:
+      - --socket-path
+      - /mux/usbmuxd
+      - --plist-storage
+      - /var/lib/lockdown
+      - --disable-usb
+    volumes:
+      - ./data/pairing:/var/lib/lockdown
+      - ./data/mux:/mux
+    healthcheck:
+      test: [CMD-SHELL, 'test -S /mux/usbmuxd']
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  altserver:
+    image: ${NAS_ALTSERVER_IMAGE_BASE:-ghcr.io/bluarry/moememosandroid}-altserver:${NAS_ALTSERVER_TAG:-latest}
+    network_mode: host
+    hostname: altserver-nas
+    init: true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      anisette-relay:
+        condition: service_healthy
+      netmuxd:
+        condition: service_healthy
+    environment:
+      NAS_ALTSERVER_LAN: "${NAS_ALTSERVER_LAN:?Set NAS_ALTSERVER_LAN in .env}"
+      NAS_ALTSERVER_INTERFACE: "${NAS_ALTSERVER_INTERFACE:?Set NAS_ALTSERVER_INTERFACE in .env}"
+      USBMUXD_SOCKET_ADDRESS: UNIX:/mux/usbmuxd
+      ALTSERVER_ANISETTE_PROTOCOL: v3
+      ALTSERVER_ANISETTE_SERVER: http://127.0.0.1:18947
+      XDG_CONFIG_HOME: /var/lib/altserver/config
+    tmpfs:
+      - /run
+    volumes:
+      - ./data/signing:/var/lib/altserver
+      - ./data/mux:/mux
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /run/dbus /run/avahi-daemon
+        dbus-daemon --system --fork --nopidfile
+        # The VM's Avahi owns reverse DNS for this LAN address.
+        printf '%s\n' '[server]' "allow-interfaces=$$NAS_ALTSERVER_INTERFACE" 'use-ipv6=no' '[publish]' 'publish-addresses=no' > /run/avahi-daemon.conf
+        avahi-daemon --daemonize --no-drop-root --no-chroot --file=/run/avahi-daemon.conf
+        avahi-publish -a -R altserver-nas.local "$${NAS_ALTSERVER_LAN%/*}" &
+        exec AltServer
+
+  anisette-relay:
+    image: ${NAS_ALTSERVER_IMAGE_BASE:-ghcr.io/bluarry/moememosandroid}-altserver:${NAS_ALTSERVER_TAG:-latest}
+    network_mode: host
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    command: ["python3", "-B", "-u", "/usr/local/lib/altserver/anisette_relay.py"]
+    healthcheck:
+      test: ["CMD", "python3", "-B", "-c", "import socket; socket.create_connection(('127.0.0.1',18947), 2).close()"]
+      interval: 15s
+      timeout: 4s
+      start_period: 5s
+      retries: 3

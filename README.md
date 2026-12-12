@@ -30,6 +30,8 @@ Moe Memos 是一款面向 Android 和 iOS 的随手记应用。可以把笔记�
 
 两个安装包及 `SHA256SUMS.txt` 均可在 GitHub Releases 下载。[发布页](https://github.com/bluarry/MoeMemosAndroid/releases)
 
+使用 AltStore Classic 的 iPhone 和 iPad 用户可以参考 [NAS 无线续签指南](doc/altserver/README.md)，了解如何部署 Docker 镜像、开启 Wi-Fi 同步和新增设备。
+
 - **本地使用**。打开应用，点「新笔记」即可开始记录。
 - **连接服务器**。在 Memos 的账号设置中创建访问令牌，再到应用的「设置 → 连接 Memos 服务器」输入地址和令牌。客户端适配 Memos 0.21、0.27–0.31 及 26.10–26.11 系列所用的接口。
 - **从原版迁移**。两个 Android 版本可以并装。先在 Kotlin 版导出本地 ZIP 备份，再到 Flutter 版的「设置 → 本地备份 → 从 ZIP 导入」恢复。服务器笔记可通过重新连接同一账号同步。

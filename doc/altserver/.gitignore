@@ -1,0 +1,6 @@
+.env
+.env.*
+data/
+*.plist
+*.tgz
+*.tar.gz
