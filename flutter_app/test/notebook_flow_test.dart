@@ -1,6 +1,10 @@
 // Material widgets are shared with flutter_markdown_plus.
 // ignore_for_file: deprecated_member_use
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moe_memos/data/memo.dart';
 import 'package:moe_memos/data/memos_api.dart';
@@ -89,6 +93,36 @@ class _LocalNotebook extends ChangeNotifier implements Notebook {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _ConnectionNotebook extends _LocalNotebook {
+  int attempts = 0;
+  Object? failure;
+
+  @override
+  Future<void> connect(
+    String url,
+    String token, {
+    String? label,
+    ClientCertificate? certificate,
+    Account? existing,
+    bool removeCertificate = false,
+  }) async {
+    attempts++;
+    if (failure case final error?) throw error;
+  }
+}
+
+Future<_ConnectionNotebook> _openConnection(WidgetTester tester) async {
+  final book = _ConnectionNotebook();
+  await tester.pumpWidget(MaterialApp(home: NotebookSettings(book: book)));
+  await tester.tap(find.text('Connect a Memos server'));
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.widgetWithText(TextField, 'Access token'),
+    'test',
+  );
+  return book;
+}
+
 class _ServerNotebook extends _LocalNotebook {
   @override
   Account? get account => const Account(
@@ -141,6 +175,123 @@ class _ServerNotebook extends _LocalNotebook {
 }
 
 void main() {
+  const unreachable = SocketException(
+    'Connection failed',
+    osError: OSError('No route to host', 65),
+  );
+  final urlField = find.widgetWithText(TextField, 'Server URL');
+  final hint = find.textContaining('If iOS requests Local Network');
+  final settings = find.text('Open Settings');
+
+  testWidgets(
+    'iOS keeps HTTP consent and offers Settings only after a LAN failure',
+    (tester) async {
+      final book = await _openConnection(tester);
+      await tester.enterText(urlField, 'http://192.168.1.20:5230/');
+      await tester.pumpAndSettle();
+      expect(hint, findsOneWidget);
+      expect(settings, findsNothing);
+      expect(book.attempts, 0);
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm that HTTP is allowed'), findsOneWidget);
+      expect(book.attempts, 0);
+      await tester.tap(find.byType(Checkbox));
+      book.failure = unreachable;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(book.attempts, 1);
+      expect(settings, findsOneWidget);
+      expect(find.textContaining('Check your Wi-Fi'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      MethodCall? invocation;
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        invocation = call;
+        return false;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(invocation?.arguments['url'], 'app-settings:');
+      expect(invocation?.arguments['useSafariVC'], isFalse);
+      expect(find.textContaining('Privacy & Security'), findsOneWidget);
+      expect(book.attempts, 1);
+
+      book.failure = null;
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(book.attempts, 2);
+      expect(find.byType(AlertDialog), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS distinguishes LAN hosts and clears stale permission guidance',
+    (tester) async {
+      final book = await _openConnection(tester)
+        ..failure = unreachable;
+      for (final host in [
+        '10.0.0.1',
+        '172.31.0.1',
+        '[fd00::1]',
+        'notes.local',
+      ]) {
+        await tester.enterText(urlField, 'https://$host');
+        await tester.pumpAndSettle();
+        expect(hint, findsOneWidget, reason: host);
+      }
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(settings, findsOneWidget);
+      for (final host in ['172.32.0.1', '127.0.0.1', 'notes.example.org']) {
+        await tester.enterText(urlField, 'https://$host');
+        await tester.pumpAndSettle();
+        expect(hint, findsNothing, reason: host);
+        expect(settings, findsNothing);
+      }
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(settings, findsNothing);
+      expect(book.attempts, 2);
+
+      await tester.enterText(urlField, 'https://notes.local');
+      for (final (error, text) in [
+        (const MemosException(401), 'The access token is invalid'),
+        (TimeoutException('timeout'), 'Connection timed out'),
+        (const SocketException('Failed host lookup'), 'Could not resolve'),
+        (
+          const SocketException('refused', osError: OSError('', 61)),
+          'Connection refused',
+        ),
+      ]) {
+        book.failure = error;
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Connect'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining(text), findsOneWidget);
+        expect(settings, findsNothing);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('Android never shows the iOS settings action', (tester) async {
+    final book = await _openConnection(tester);
+    book.failure = unreachable;
+    await tester.enterText(urlField, 'https://192.168.1.20');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(hint, findsNothing);
+    expect(settings, findsNothing);
+    expect(book.attempts, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets(
     'bottom menu can hide the current page and leave one page visible',
     (tester) async {

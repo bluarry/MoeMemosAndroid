@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/backup.dart';
 import '../data/memo.dart';
@@ -461,6 +464,23 @@ class _NotebookSettingsState extends State<NotebookSettings> {
   }
 }
 
+// Classify the address without a DNS lookup. Only Connect should initiate
+// network access and let iOS present its own permission alert.
+bool _isLocalHost(String host) {
+  final name = host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+  if (name.endsWith('.local') || name.endsWith('.home.arpa')) return true;
+  final address = InternetAddress.tryParse(name);
+  if (address == null || address.isLoopback) return false;
+  if (address.isLinkLocal) return true;
+  final bytes = address.rawAddress;
+  if (address.type == InternetAddressType.IPv6) {
+    return (bytes.first & 0xfe) == 0xfc; // Unique local addresses (fc00::/7).
+  }
+  return bytes[0] == 10 ||
+      (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+      (bytes[0] == 192 && bytes[1] == 168);
+}
+
 class _ConnectDialog extends StatefulWidget {
   const _ConnectDialog(this.book, {this.existing});
   final Notebook book;
@@ -479,6 +499,32 @@ class _ConnectDialogState extends State<_ConnectDialog> {
   bool _busy = false;
   late bool _allowHttp = widget.existing?.url.startsWith('http://') == true;
   String? _error;
+  bool _showLocalSettings = false;
+
+  bool get _isIosLocalServer =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      _isLocalHost(Uri.tryParse(_url.text.trim())?.host ?? '');
+
+  Future<void> _openSettings() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('app-settings:'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on Exception {
+      // Keep the form intact and provide the manual path below.
+    }
+    if (!mounted || !_showLocalSettings) return;
+    setState(() {
+      _error = tr(
+        context,
+        '请打开「设置 → 隐私与安全性 → 本地网络」，允许 Moe Memos 访问。',
+        'Open Settings → Privacy & Security → Local Network and allow Moe Memos.',
+      );
+    });
+  }
 
   @override
   void dispose() {
@@ -490,14 +536,16 @@ class _ConnectDialogState extends State<_ConnectDialog> {
   }
 
   Future<void> _connect() async {
-    if (_token.text.trim().isEmpty && widget.existing == null) {
-      setState(() => _error = tr(context, '请输入访问令牌', 'Enter an access token'));
-      return;
-    }
+    final token = _token.text.trim();
+    final needsToken = token.isEmpty && widget.existing == null;
     setState(() {
-      _busy = true;
-      _error = null;
+      _showLocalSettings = false;
+      _busy = !needsToken;
+      _error = needsToken
+          ? tr(context, '请输入访问令牌', 'Enter an access token')
+          : null;
     });
+    if (needsToken) return;
     try {
       final url = MemosApi.serverUri(_url.text);
       if (url.scheme == 'http' && !_allowHttp) {
@@ -513,7 +561,7 @@ class _ConnectDialogState extends State<_ConnectDialog> {
       final certificate = _certificate;
       await widget.book.connect(
         url.toString(),
-        _token.text.trim(),
+        token,
         label: _label.text,
         existing: widget.existing,
         removeCertificate: _removeCertificate,
@@ -528,8 +576,38 @@ class _ConnectDialogState extends State<_ConnectDialog> {
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (!mounted) return;
-      setState(
-        () => _error = switch (error) {
+      setState(() {
+        // Darwin may report a blocked LAN connection as EHOSTUNREACH (65).
+        // A routing failure can look the same, so don't assume access was denied.
+        _showLocalSettings =
+            error is SocketException &&
+            defaultTargetPlatform == TargetPlatform.iOS &&
+            const {1, 13, 51, 65}.contains(error.osError?.errorCode) &&
+            (_isIosLocalServer || _isLocalHost(error.address?.address ?? ''));
+        _error = switch (error) {
+          SocketException() when _showLocalSettings => tr(
+            context,
+            '无法连接局域网服务器。请检查 Wi-Fi，并在设置中允许 Moe Memos 访问「本地网络」。如果已允许，可关闭再开启后重试。',
+            'Check your Wi-Fi and allow Local Network access for Moe Memos in Settings. If already enabled, turn it off and back on, then retry.',
+          ),
+          TimeoutException() ||
+          SocketException(osError: OSError(errorCode: 60 || 110)) => tr(
+            context,
+            '连接超时。请检查网络和服务器状态后重试。',
+            'Connection timed out. Check your network and server, then retry.',
+          ),
+          SocketException(osError: OSError(errorCode: 61 || 111)) => tr(
+            context,
+            '服务器拒绝连接。请检查端口和服务是否已启动。',
+            'Connection refused. Check the port and whether the server is running.',
+          ),
+          SocketException(:final message)
+              when message.contains('Failed host lookup') =>
+            tr(
+              context,
+              '无法解析服务器地址。请检查域名和 DNS 设置。',
+              'Could not resolve the server address. Check the hostname and DNS settings.',
+            ),
           MemosException(status: 401 || 403) => tr(
             context,
             '访问令牌无效或已过期。',
@@ -565,8 +643,8 @@ class _ConnectDialogState extends State<_ConnectDialog> {
             '连接失败。请检查服务器地址和网络。',
             'Connection failed. Check the server URL and network.',
           ),
-        },
-      );
+        };
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -589,13 +667,14 @@ class _ConnectDialogState extends State<_ConnectDialog> {
       });
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = tr(
+        setState(() {
+          _showLocalSettings = false;
+          _error = tr(
             context,
             '无法读取证书，请选择不超过 256 KB 的 PKCS#12 文件。',
             'Choose a PKCS#12 certificate up to 256 KB.',
-          ),
-        );
+          );
+        });
       }
     }
   }
@@ -634,10 +713,21 @@ class _ConnectDialogState extends State<_ConnectDialog> {
               controller: _url,
               enabled: !_busy && widget.existing == null,
               keyboardType: TextInputType.url,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() {
+                _error = null;
+                _showLocalSettings = false;
+              }),
               decoration: InputDecoration(
                 labelText: tr(context, '服务器地址', 'Server URL'),
                 hintText: 'https://memos.example.net',
+                helperText: _error == null && _isIosLocalServer
+                    ? tr(
+                        context,
+                        '若系统询问能否访问本地网络，请选择「允许」。',
+                        'If iOS requests Local Network access, tap Allow.',
+                      )
+                    : null,
+                helperMaxLines: 3,
               ),
             ),
             const SizedBox(height: 8),
@@ -711,15 +801,25 @@ class _ConnectDialogState extends State<_ConnectDialog> {
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
               ),
           ],
         ),
       ),
       actions: [
+        if (_showLocalSettings)
+          TextButton(
+            onPressed: _busy ? null : _openSettings,
+            child: Text(tr(context, '前往设置', 'Open Settings')),
+          ),
         TextButton(
           onPressed: _busy ? null : () => Navigator.pop(context),
           child: Text(tr(context, '取消', 'Cancel')),
