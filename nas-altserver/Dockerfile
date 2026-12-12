@@ -12,6 +12,8 @@ WORKDIR /src
 RUN git init -q \
     && git fetch --depth=1 https://github.com/jkcoxson/netmuxd.git acc30c0832c1ba888981024eda5e53d7f752240d \
     && git checkout -q --detach FETCH_HEAD
+COPY netmuxd-lan.patch /tmp/
+RUN git apply /tmp/netmuxd-lan.patch
 ARG TARGETARCH
 RUN set -eu; \
     case "$TARGETARCH" in \
